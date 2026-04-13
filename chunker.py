@@ -72,19 +72,41 @@ MIN_CHUNK_WORDS = 20
 
 # ── Extraction ────────────────────────────────────────────────
 
-def extract_text(pdf_path: str) -> str:
-    """Run pdftotext (no -layout flag) and return raw text."""
-    print(f"[chunker] Extracting text via pdftotext: {pdf_path}")
+def _extract_via_pdftotext(pdf_path: str) -> str:
+    """Primary extraction: pdftotext (no -layout flag). Proven on DGX Spark."""
     result = subprocess.run(
         ["pdftotext", pdf_path, "-"],
         capture_output=True, text=True, timeout=180
     )
     if result.returncode != 0 or not result.stdout.strip():
         raise RuntimeError(f"pdftotext failed: {result.stderr}")
-    words = len(result.stdout.split())
-    lines = result.stdout.count('\n')
-    print(f"[chunker] Extracted {words:,} words across {lines:,} lines")
     return result.stdout
+
+
+def _extract_via_pymupdf(pdf_path: str) -> str:
+    """Fallback extraction: PyMuPDF (Windows dev path, no pdftotext installed)."""
+    import fitz
+    doc = fitz.open(pdf_path)
+    pages = [page.get_text() for page in doc]
+    doc.close()
+    return "\n".join(pages)
+
+
+def extract_text(pdf_path: str) -> str:
+    """Extract text from PDF. Tries pdftotext first (DGX), falls back to PyMuPDF."""
+    try:
+        print(f"[chunker] Extracting text via pdftotext: {pdf_path}")
+        text = _extract_via_pdftotext(pdf_path)
+    except FileNotFoundError:
+        print("[chunker] pdftotext not found — falling back to PyMuPDF")
+        text = _extract_via_pymupdf(pdf_path)
+
+    if not text.strip():
+        raise RuntimeError(f"No text extracted from: {pdf_path}")
+    words = len(text.split())
+    lines = text.count('\n')
+    print(f"[chunker] Extracted {words:,} words across {lines:,} lines")
+    return text
 
 
 def strip_noise(text: str) -> str:

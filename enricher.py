@@ -257,7 +257,8 @@ def heuristic_metadata(chunk: dict) -> dict:
 
 # ── Main loop ─────────────────────────────────────────────────
 
-def run(chunks_path: str, out_path: str, max_chunks: Optional[int] = None) -> int:
+def run(chunks_path: str, out_path: str, max_chunks: Optional[int] = None,
+        reverse: bool = False) -> int:
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
 
     # Load chunks
@@ -269,6 +270,10 @@ def run(chunks_path: str, out_path: str, max_chunks: Optional[int] = None) -> in
             except Exception:
                 pass
     print(f"[enricher] Loaded {len(chunks)} chunks")
+
+    if reverse:
+        chunks = list(reversed(chunks))
+        print(f"[enricher] Reversed order — starting from chunk {chunks[0].get('chunk_id')}")
 
     if max_chunks:
         chunks = chunks[:max_chunks]
@@ -323,13 +328,74 @@ def run(chunks_path: str, out_path: str, max_chunks: Optional[int] = None) -> in
     return total
 
 
+def merge(forward_path: str, reverse_path: str, out_path: str) -> int:
+    """
+    Merge two enriched JSONL files (forward + reverse runs) into one.
+    Deduplicates by chunk_id and sorts by chunk_id ascending.
+    Forward file takes priority on duplicates.
+    """
+    seen: dict = {}
+
+    for path in (forward_path, reverse_path):
+        p = Path(path)
+        if not p.exists():
+            print(f"[merge] WARNING: {path} not found — skipping")
+            continue
+        with open(p, encoding='utf-8') as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                    cid = rec.get("chunk_id")
+                    if cid not in seen:
+                        seen[cid] = rec
+                except Exception:
+                    pass
+        print(f"[merge] Read {path} — {len(seen)} unique so far")
+
+    sorted_records = sorted(seen.values(), key=lambda r: r.get("chunk_id", 0))
+
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, 'w', encoding='utf-8') as f:
+        for rec in sorted_records:
+            f.write(json.dumps(rec) + '\n')
+
+    print(f"[merge] Wrote {len(sorted_records)} chunks → {out_path}")
+    return len(sorted_records)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Stage 2: Enrich ATP 2-01.3 chunks with doctrinal metadata"
     )
-    parser.add_argument("--chunks", default="data/chunks.jsonl")
-    parser.add_argument("--out",    default="data/enriched.jsonl")
-    parser.add_argument("--max",    type=int, default=None,
-                        help="Cap number of chunks (for testing)")
+    subparsers = parser.add_subparsers(dest="command")
+
+    # ── enrich subcommand (default) ───────────────────────────
+    enrich_p = subparsers.add_parser("enrich", help="Classify and enrich chunks")
+    enrich_p.add_argument("--chunks",  default="data/chunks.jsonl")
+    enrich_p.add_argument("--out",     default="data/enriched.jsonl")
+    enrich_p.add_argument("--max",     type=int, default=None,
+                          help="Cap number of chunks (for testing)")
+    enrich_p.add_argument("--reverse", action="store_true",
+                          help="Process chunks in reverse order (for parallel runs)")
+
+    # ── merge subcommand ──────────────────────────────────────
+    merge_p = subparsers.add_parser("merge", help="Merge forward + reverse enriched files")
+    merge_p.add_argument("--forward", default="data/enriched.jsonl",
+                         help="Output from the forward run")
+    merge_p.add_argument("--reverse-out", default="data/enriched_rev.jsonl",
+                         help="Output from the reverse run")
+    merge_p.add_argument("--out",     default="data/enriched.jsonl",
+                         help="Final merged output (safe to overwrite forward file)")
+
     args = parser.parse_args()
-    run(args.chunks, args.out, args.max)
+
+    # Default to enrich if no subcommand given (backwards compat)
+    if args.command == "merge":
+        merge(args.forward, args.reverse_out, args.out)
+    else:
+        # args.command == "enrich" or None (legacy invocation)
+        chunks  = getattr(args, "chunks",  "data/chunks.jsonl")
+        out     = getattr(args, "out",     "data/enriched.jsonl")
+        max_c   = getattr(args, "max",     None)
+        rev     = getattr(args, "reverse", False)
+        run(chunks, out, max_c, rev)
