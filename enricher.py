@@ -258,7 +258,7 @@ def heuristic_metadata(chunk: dict) -> dict:
 # ── Main loop ─────────────────────────────────────────────────
 
 def run(chunks_path: str, out_path: str, max_chunks: Optional[int] = None,
-        reverse: bool = False) -> int:
+        reverse: bool = False, start: int = 0, end: Optional[int] = None) -> int:
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
 
     # Load chunks
@@ -274,6 +274,13 @@ def run(chunks_path: str, out_path: str, max_chunks: Optional[int] = None,
     if reverse:
         chunks = list(reversed(chunks))
         print(f"[enricher] Reversed order — starting from chunk {chunks[0].get('chunk_id')}")
+
+    if end is not None:
+        chunks = chunks[start:end]
+        print(f"[enricher] Range: indices {start}–{end} ({len(chunks)} chunks)")
+    elif start > 0:
+        chunks = chunks[start:]
+        print(f"[enricher] Starting from index {start} ({len(chunks)} chunks)")
 
     if max_chunks:
         chunks = chunks[:max_chunks]
@@ -377,6 +384,10 @@ if __name__ == "__main__":
                           help="Cap number of chunks (for testing)")
     enrich_p.add_argument("--reverse", action="store_true",
                           help="Process chunks in reverse order (for parallel runs)")
+    enrich_p.add_argument("--start",   type=int, default=0,
+                          help="Start at this chunk index (0-based)")
+    enrich_p.add_argument("--end",     type=int, default=None,
+                          help="Stop before this chunk index (exclusive)")
 
     # ── merge subcommand ──────────────────────────────────────
     merge_p = subparsers.add_parser("merge", help="Merge forward + reverse enriched files")
@@ -398,4 +409,6 @@ if __name__ == "__main__":
         out     = getattr(args, "out",     "data/enriched.jsonl")
         max_c   = getattr(args, "max",     None)
         rev     = getattr(args, "reverse", False)
-        run(chunks, out, max_c, rev)
+        start   = getattr(args, "start",   0)
+        end     = getattr(args, "end",     None)
+        run(chunks, out, max_c, rev, start, end)
